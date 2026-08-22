@@ -3,13 +3,28 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>P2P Group Video Room</title>
+    <!-- HTML ক্যাশ ক্লিয়ার করার মেটা ট্যাগ -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
+    
+    <title>SOPU Video Room</title>
     <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
     <style>
         body {
             margin: 0; padding: 0; background: linear-gradient(135deg, #0a0a0a, #1a1a1a);
             color: white; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
             overflow: hidden; height: 100vh; display: flex; justify-content: center; align-items: center;
+        }
+
+        /* 🌻 SOPU 🌻 Logo */
+        .sopu-logo {
+            position: absolute; top: 20px; left: 20px;
+            font-size: 18px; font-weight: bold; color: #00FF66;
+            background: rgba(0, 0, 0, 0.6); padding: 8px 15px; border-radius: 12px;
+            border: 1px solid rgba(0, 255, 102, 0.4); box-shadow: 0 4px 15px rgba(0, 255, 102, 0.2);
+            backdrop-filter: blur(10px); z-index: 9999; letter-spacing: 2px;
+            display: flex; align-items: center; gap: 5px;
         }
 
         #login-screen {
@@ -38,25 +53,26 @@
 
         #call-screen {
             display: none; width: 100%; height: 100%; position: absolute; top: 0; left: 0;
-            background-color: #000; padding-bottom: 80px; box-sizing: border-box;
+            background-color: #000;
         }
 
-        /* Group Video Grid Styling */
         #video-grid {
             display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
-            width: 100%; height: 100%; gap: 10px; padding: 10px; box-sizing: border-box;
-            align-content: center;
+            width: 100%; height: 100vh; gap: 10px; padding: 10px; padding-bottom: 90px;
+            box-sizing: border-box; align-content: center;
         }
         
+        /* Desktop Default (Landscape Ratio 16:9) */
         .video-wrapper {
-            position: relative; flex: 1 1 40%; max-width: 48%; max-height: 48%;
+            position: relative; flex: 1 1 45%; max-width: 100%; height: auto;
+            aspect-ratio: 16 / 9; /* ল্যাপটপে চওড়া দেখাবে */
             background: #111; border-radius: 15px; overflow: hidden;
             border: 2px solid rgba(0, 255, 102, 0.3); box-shadow: 0 5px 15px rgba(0,0,0,0.5);
-            display: flex; justify-content: center; align-items: center; aspect-ratio: 16/9;
+            display: flex; justify-content: center; align-items: center;
         }
         
         .video-wrapper video {
-            width: 100%; height: 100%; object-fit: cover;
+            width: 100%; height: 100%; object-fit: contain; background: #000; transition: transform 0.3s ease;
         }
 
         .name-tag {
@@ -65,34 +81,47 @@
             font-size: 12px; backdrop-filter: blur(5px); white-space: nowrap; z-index: 60; color: #fff;
         }
 
-        /* Controls Bar */
+        .status-badge {
+            position: absolute; top: 15px; right: 15px; background: rgba(255, 59, 48, 0.9);
+            color: white; padding: 5px 10px; border-radius: 8px; font-size: 12px; font-weight: bold;
+            display: none; box-shadow: 0 4px 10px rgba(255, 59, 48, 0.4); backdrop-filter: blur(5px); z-index: 60;
+        }
+
         .controls-bar {
             position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
-            display: flex; gap: 15px; background: rgba(25, 25, 25, 0.8); backdrop-filter: blur(20px);
-            padding: 12px 20px; border-radius: 30px; border: 1px solid rgba(255, 255, 255, 0.1);
+            display: flex; gap: 10px; background: rgba(25, 25, 25, 0.8); backdrop-filter: blur(20px);
+            padding: 10px 15px; border-radius: 30px; border: 1px solid rgba(255, 255, 255, 0.1);
             z-index: 9999; align-items: center; justify-content: center;
-            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5); width: max-content;
         }
         .controls-bar button {
-            border: none; padding: 10px 18px; border-radius: 20px; font-weight: bold; cursor: pointer;
+            border: none; padding: 10px 15px; border-radius: 20px; font-weight: bold; cursor: pointer;
             font-size: 14px; transition: 0.3s; color: #000; background: #00FF66;
-            display: flex; align-items: center; justify-content: center;
+            display: flex; align-items: center; justify-content: center; white-space: nowrap;
         }
         .controls-bar button.off { background: #ff3b30; color: white; box-shadow: 0 0 10px rgba(255, 59, 48, 0.4); }
-        .controls-bar button.end { background: #ff3b30; color: white; padding: 10px 25px; }
+        .controls-bar button.end { background: #ff3b30; color: white; }
         .controls-bar button:hover { transform: scale(1.05); }
 
+        /* Mobile View (Portrait Ratio 9:16) */
         @media (max-width: 600px) {
-            .video-wrapper { flex: 1 1 100%; max-width: 95%; max-height: 30%; }
-            .controls-bar { bottom: 15px; width: 90%; padding: 10px; gap: 8px; justify-content: space-between; }
-            .controls-bar button { font-size: 12px; padding: 10px; flex: 1; }
+            .video-wrapper { 
+                flex: 1 1 100%; 
+                aspect-ratio: 9 / 16; /* ফোনে লম্বালম্বি দেখাবে */
+                max-height: 75vh;
+            }
+            .controls-bar { bottom: 15px; width: 95%; padding: 8px; gap: 5px; justify-content: space-between; }
+            .controls-bar button { font-size: 11px; padding: 8px 10px; flex: 1; }
+            .sopu-logo { font-size: 14px; padding: 6px 10px; top: 15px; left: 15px; }
         }
     </style>
 </head>
 <body>
 
+    <div class="sopu-logo">🌻 SOPU 🌻</div>
+
     <div id="login-screen">
-        <h2>Group Video Room</h2>
+        <h2>Join Private Room</h2>
         <input type="text" id="myName" placeholder="Enter Your Name" required>
         <input type="number" id="roomPin" placeholder="Enter 5-Digit PIN" oninput="if(this.value.length > 5) this.value = this.value.slice(0,5);" required>
         <button class="action-btn" onclick="joinRoom()">Join Group</button>
@@ -100,16 +129,21 @@
     </div>
 
     <div id="call-screen">
-        <!-- Dynamic Grid for Multiple Videos -->
         <div id="video-grid"></div>
 
         <div class="controls-bar">
+            <button id="flipBtn" onclick="flipCamera()">🔄 Flip</button>
             <button id="micBtn" onclick="toggleMic()">🎤 Mute</button>
             <button id="camBtn" onclick="toggleCamera()">📷 Cam Off</button>
             <button class="end" onclick="endCall()">📞 End Call</button>
         </div>
     </div>
 
-    <script src="script.js"></script>
+    <!-- Auto Cache Buster: এটি সবসময় লেটেস্ট script.js লোড করবে -->
+    <script>
+        const script = document.createElement('script');
+        script.src = "script.js?v=" + new Date().getTime(); 
+        document.body.appendChild(script);
+    </script>
 </body>
 </html>
