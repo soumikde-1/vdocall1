@@ -1,148 +1,173 @@
 let peer;
 let localStream;
-let dataConnection;
 let myName = "";
+let roomPin = "";
 let isMicOn = true;
 let isCamOn = true;
+
+const videoElements = {}; // ভিডিও ফ্রেম ট্র্যাকিং
+const connectedPeers = []; // গ্রুপে থাকা অন্য মেম্বারদের আইডি
 
 const loginScreen = document.getElementById('login-screen');
 const callScreen = document.getElementById('call-screen');
 const statusDisplay = document.getElementById('statusDisplay');
-const remoteNameTag = document.getElementById('remoteNameTag');
-const localNameTag = document.getElementById('localNameTag');
+const videoGrid = document.getElementById('video-grid');
 const micBtn = document.getElementById('micBtn');
 const camBtn = document.getElementById('camBtn');
 
-// সিগন্যাল রিসিভ করার লজিক
-function handleIncomingData(data) {
-    if (data.action === 'mute') {
-        document.getElementById('muteIndicator').style.display = data.status ? 'block' : 'none';
-    }
-    if (data.action === 'cam') {
-        document.getElementById('camIndicator').style.display = data.status ? 'block' : 'none';
-    }
-}
-
-// পেজ লোড হলে ক্যামেরা স্টার্ট করা
 if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
     navigator.mediaDevices.getUserMedia({ 
         video: { facingMode: "user" }, 
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } 
-    })
-    .then(stream => {
+    }).then(stream => {
         localStream = stream;
-        document.getElementById('localVideo').srcObject = stream;
         statusDisplay.innerText = "Camera & Mic Ready. Enter Name & PIN.";
-        statusDisplay.style.color = "#aaa";
-    })
-    .catch(err => {
+    }).catch(err => {
         statusDisplay.innerHTML = `<span style="color:#ff3b30;">Camera Blocked! Please allow permission.</span>`;
     });
 } else {
     statusDisplay.innerHTML = `<span style="color:#ff3b30; font-weight:bold;">HTTPS Required!</span>`;
 }
 
-// রুম জয়েন ফাংশন
+// স্ক্রিনে ভিডিও যুক্ত করার ফাংশন
+function addVideoStream(stream, peerId, name, isLocal = false) {
+    if (videoElements[peerId]) return; // আগে থেকে থাকলে অ্যাড করবে না
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'video-wrapper';
+    wrapper.id = 'wrapper-' + peerId;
+
+    const video = document.createElement('video');
+    video.srcObject = stream;
+    video.autoplay = true;
+    video.playsInline = true;
+    
+    if (isLocal) {
+        video.muted = true; // নিজের সাউন্ড মিউট
+        video.style.transform = 'scaleX(-1)';
+    }
+
+    const nameTag = document.createElement('div');
+    nameTag.className = 'name-tag';
+    nameTag.innerText = name;
+
+    wrapper.appendChild(video);
+    wrapper.appendChild(nameTag);
+    videoGrid.appendChild(wrapper);
+
+    videoElements[peerId] = wrapper;
+}
+
+// স্ক্রিন থেকে ভিডিও সরানোর ফাংশন (কেউ কল কাটলে)
+function removeVideoStream(peerId) {
+    if (videoElements[peerId]) {
+        videoElements[peerId].remove();
+        delete videoElements[peerId];
+    }
+}
+
 window.joinRoom = function() {
     myName = document.getElementById('myName').value.trim() || "Anonymous";
-    const roomPin = document.getElementById('roomPin').value.trim();
+    roomPin = document.getElementById('roomPin').value.trim();
 
-    if (roomPin.length !== 5) {
-        alert("Please enter exactly a 5-digit PIN!");
-        return;
-    }
-    if (!localStream) {
-        alert("ক্যামেরা এখনো চালু হয়নি! দয়া করে পারমিশন দিন।");
+    if (roomPin.length !== 5 || !localStream) {
+        alert("Please enter a 5-digit PIN and allow Camera.");
         return;
     }
 
-    statusDisplay.innerText = "Connecting to Server...";
+    statusDisplay.innerText = "Connecting to Group...";
     statusDisplay.style.color = "#00FF66";
     
-    const roomId = 'secret-room-' + roomPin; 
+    const hostId = 'group-room-' + roomPin; 
 
-    peer = new Peer(roomId, {
-        config: {'iceServers': [{ url: 'stun:stun.l.google.com:19302' }]}
-    });
+    // প্রথমে নিজে Host হওয়ার চেষ্টা
+    peer = new Peer(hostId, { config: {'iceServers': [{ url: 'stun:stun.l.google.com:19302' }]} });
 
     peer.on('open', (id) => {
         switchToCallScreen();
-        remoteNameTag.innerText = "Waiting for partner...";
-    });
-
-    peer.on('connection', (conn) => {
-        dataConnection = conn;
-        conn.on('data', handleIncomingData);
+        addVideoStream(localStream, 'local', myName + " (You)", true);
     });
 
     peer.on('error', (err) => {
         if (err.type === 'unavailable-id') {
-            statusDisplay.innerText = "Room found! Joining now...";
-            connectToExistingRoom(roomId);
-        } else {
-            alert("সার্ভারে কানেক্ট হতে সমস্যা হচ্ছে।");
+            // কেউ আগে থেকেই Host আছে, তাই Guest হিসেবে জয়েন
+            joinAsGuest(hostId);
         }
     });
 
-    peer.on('call', (call) => {
-        const callerName = call.metadata ? call.metadata.callerName : "Partner";
-        call.answer(localStream); 
-        
-        remoteNameTag.innerText = callerName + " joined";
-        call.on('stream', (remoteStream) => {
-            document.getElementById('remoteVideo').srcObject = remoteStream;
+    // Host হিসেবে কল ও ডেটা রিসিভ করা
+    peer.on('connection', (conn) => {
+        conn.on('data', (data) => {
+            if (data.type === 'join-request') {
+                if (connectedPeers.length >= 4) return; // ৫ জনের বেশি হলে ব্লক (নিজে + ৪ জন)
+                // নতুন মেম্বারকে বাকি সবার আইডি পাঠিয়ে দেওয়া
+                conn.send({ type: 'peer-list', peers: connectedPeers });
+                connectedPeers.push(conn.peer);
+            }
         });
     });
+
+    peer.on('call', handleIncomingCall);
 };
 
-function connectToExistingRoom(hostRoomId) {
-    peer = new Peer({
-        config: {'iceServers': [{ url: 'stun:stun.l.google.com:19302' }]}
-    });
+// Guest হিসেবে জয়েন করার ফাংশন
+function joinAsGuest(hostId) {
+    peer = new Peer({ config: {'iceServers': [{ url: 'stun:stun.l.google.com:19302' }]} });
 
-    peer.on('open', () => {
+    peer.on('open', (id) => {
         switchToCallScreen();
-        remoteNameTag.innerText = "Ringing...";
+        addVideoStream(localStream, 'local', myName + " (You)", true);
 
-        dataConnection = peer.connect(hostRoomId);
-        dataConnection.on('open', () => {
-            dataConnection.on('data', handleIncomingData);
+        // Host-এর কাছে ডেটা কানেকশন পাঠানো
+        const hostConn = peer.connect(hostId);
+        hostConn.on('open', () => {
+            hostConn.send({ type: 'join-request' });
         });
 
-        const call = peer.call(hostRoomId, localStream, {
-            metadata: { callerName: myName }
+        // Host-এর থেকে বাকি মেম্বারদের লিস্ট পাওয়া
+        hostConn.on('data', (data) => {
+            if (data.type === 'peer-list') {
+                data.peers.forEach(peerId => connectToPeer(peerId));
+            }
         });
 
-        call.on('stream', (remoteStream) => {
-            document.getElementById('remoteVideo').srcObject = remoteStream;
-            remoteNameTag.innerText = "Connected!";
-        });
+        // Host-কে কল করা
+        connectToPeer(hostId);
     });
+
+    peer.on('call', handleIncomingCall);
+}
+
+// অন্য মেম্বারদের সাথে কানেক্ট করার ফাংশন
+function connectToPeer(peerId) {
+    const call = peer.call(peerId, localStream, { metadata: { callerName: myName } });
+    call.on('stream', (remoteStream) => {
+        addVideoStream(remoteStream, peerId, "Partner");
+    });
+    call.on('close', () => removeVideoStream(peerId));
+}
+
+// ইনকামিং কল রিসিভ করার ফাংশন
+function handleIncomingCall(call) {
+    const callerName = call.metadata ? call.metadata.callerName : "Partner";
+    call.answer(localStream); 
+    call.on('stream', (remoteStream) => {
+        addVideoStream(remoteStream, call.peer, callerName);
+    });
+    call.on('close', () => removeVideoStream(call.peer));
 }
 
 function switchToCallScreen() {
     loginScreen.style.display = "none";
     callScreen.style.display = "block";
-    localNameTag.innerText = myName;
 }
 
-// বাটন কন্ট্রোল 
 window.toggleMic = function() {
     if (localStream && localStream.getAudioTracks().length > 0) {
         isMicOn = !isMicOn;
         localStream.getAudioTracks()[0].enabled = isMicOn; 
-        
-        if (dataConnection) {
-            dataConnection.send({ action: 'mute', status: !isMicOn });
-        }
-        
-        if (isMicOn) {
-            micBtn.innerText = "🎤 Mute";
-            micBtn.classList.remove('off');
-        } else {
-            micBtn.innerText = "🔇 Unmute";
-            micBtn.classList.add('off'); 
-        }
+        micBtn.innerText = isMicOn ? "🎤 Mute" : "🔇 Unmute";
+        isMicOn ? micBtn.classList.remove('off') : micBtn.classList.add('off');
     }
 };
 
@@ -150,18 +175,8 @@ window.toggleCamera = function() {
     if (localStream && localStream.getVideoTracks().length > 0) {
         isCamOn = !isCamOn;
         localStream.getVideoTracks()[0].enabled = isCamOn; 
-        
-        if (dataConnection) {
-            dataConnection.send({ action: 'cam', status: !isCamOn });
-        }
-
-        if (isCamOn) {
-            camBtn.innerText = "📷 Cam Off";
-            camBtn.classList.remove('off');
-        } else {
-            camBtn.innerText = "📸 Cam On";
-            camBtn.classList.add('off'); 
-        }
+        camBtn.innerText = isCamOn ? "📷 Cam Off" : "📸 Cam On";
+        isCamOn ? camBtn.classList.remove('off') : camBtn.classList.add('off');
     }
 };
 
