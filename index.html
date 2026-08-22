@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>P2P Private Video Room</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        body {
+            margin: 0; padding: 0; background: linear-gradient(135deg, #0a0a0a, #1a1a1a);
+            color: white; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden; height: 100vh; display: flex; justify-content: center; align-items: center;
+        }
+
+        #login-screen {
+            background: rgba(255, 255, 255, 0.05); backdrop-filter: blur(20px);
+            padding: 40px; border-radius: 20px; border: 1px solid rgba(255, 255, 255, 0.1);
+            text-align: center; box-shadow: 0 10px 40px rgba(0, 255, 102, 0.1);
+            width: 90%; max-width: 320px; z-index: 100;
+        }
+        #login-screen h2 { margin-top: 0; color: #00FF66; letter-spacing: 1px; }
+        input {
+            width: 90%; padding: 12px; margin: 10px 0; border-radius: 10px;
+            border: none; background: rgba(255, 255, 255, 0.08); color: white;
+            outline: none; text-align: center; font-size: 16px; letter-spacing: 1px;
+            box-sizing: border-box; transition: 0.3s;
+        }
+        input:focus { background: rgba(255, 255, 255, 0.15); border: 1px solid #00FF66; }
+        input::placeholder { color: rgba(255, 255, 255, 0.4); letter-spacing: normal; }
+        
+        button.action-btn {
+            width: 100%; background: #00FF66; color: #000; font-weight: bold; font-size: 16px;
+            border: none; padding: 12px; border-radius: 10px; cursor: pointer;
+            margin-top: 15px; transition: 0.3s;
+        }
+        button.action-btn:hover { background: #00cc55; box-shadow: 0 0 20px rgba(0, 255, 102, 0.5); }
+        #statusDisplay { font-size: 13px; color: #aaa; margin-top: 15px; min-height: 20px; }
+
+        #call-screen {
+            display: none; width: 100%; height: 100%; position: absolute; top: 0; left: 0;
+            background-color: #000;
+        }
+        
+        #remoteVideo { 
+            width: 100%; height: 100%; object-fit: contain; 
+        }
+        
+        .local-container {
+            position: absolute; top: 20px; right: 20px;
+            width: 130px; height: 180px; border-radius: 15px;
+            border: 2px solid rgba(0, 255, 102, 0.6); overflow: hidden; 
+            box-shadow: 0 5px 20px rgba(0, 0, 0, 0.5);
+            z-index: 50; transition: all 0.3s ease; background: #111;
+        }
+        #localVideo { 
+            width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1);
+        }
+
+        .name-tag {
+            position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7); padding: 4px 10px; border-radius: 5px;
+            font-size: 12px; backdrop-filter: blur(5px); white-space: nowrap; z-index: 60; color: #fff;
+        }
+        #remoteNameTag { 
+            position: absolute; top: 20px; left: 20px; font-size: 15px; 
+            background: rgba(0,0,0,0.6); padding: 8px 15px; border-radius: 8px; backdrop-filter: blur(5px);
+            z-index: 50; border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        .remote-indicators {
+            position: absolute; top: 65px; left: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 50;
+        }
+        .indicator-badge {
+            background: rgba(255, 59, 48, 0.9); color: white; padding: 6px 12px;
+            border-radius: 8px; font-size: 13px; font-weight: bold; display: none;
+            box-shadow: 0 4px 10px rgba(255, 59, 48, 0.4); backdrop-filter: blur(5px);
+        }
+
+        .controls-bar {
+            position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 15px; background: rgba(25, 25, 25, 0.8); backdrop-filter: blur(20px);
+            padding: 12px 20px; border-radius: 30px; border: 1px solid rgba(255, 255, 255, 0.1);
+            z-index: 9999; align-items: center; justify-content: center;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .controls-bar button {
+            border: none; padding: 10px 18px; border-radius: 20px; font-weight: bold; cursor: pointer;
+            font-size: 14px; transition: 0.3s; color: #000; background: #00FF66;
+            display: flex; align-items: center; justify-content: center;
+        }
+        .controls-bar button.off { background: #ff3b30; color: white; box-shadow: 0 0 10px rgba(255, 59, 48, 0.4); }
+        .controls-bar button.end { background: #ff3b30; color: white; padding: 10px 25px; }
+        .controls-bar button:hover { transform: scale(1.05); }
+
+        @media (max-width: 600px) {
+            .local-container { width: 100px; height: 140px; top: 15px; right: 15px; }
+            .controls-bar { bottom: 15px; width: 90%; padding: 10px; gap: 8px; justify-content: space-between; }
+            .controls-bar button { font-size: 12px; padding: 10px; flex: 1; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen">
+        <h2>Join Private Room</h2>
+        <input type="text" id="myName" placeholder="Enter Your Name" required>
+        <input type="number" id="roomPin" placeholder="Enter 5-Digit PIN" oninput="if(this.value.length > 5) this.value = this.value.slice(0,5);" required>
+        <button class="action-btn" onclick="joinRoom()">Connect Now</button>
+        <p id="statusDisplay"></p>
+    </div>
+
+    <div id="call-screen">
+        <video id="remoteVideo" autoplay playsinline></video>
+        <div id="remoteNameTag">Waiting for partner...</div>
+        
+        <div id="remoteIndicators" class="remote-indicators">
+            <div id="muteIndicator" class="indicator-badge">🔇 Partner Muted</div>
+            <div id="camIndicator" class="indicator-badge">🚫 Camera Off</div>
+        </div>
+
+        <div class="local-container">
+            <video id="localVideo" autoplay playsinline muted></video>
+            <div class="name-tag" id="localNameTag">You</div>
+        </div>
+
+        <div class="controls-bar">
+            <button id="micBtn" onclick="toggleMic()">🎤 Mute</button>
+            <button id="camBtn" onclick="toggleCamera()">📷 Cam Off</button>
+            <button class="end" onclick="endCall()">📞 End Call</button>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
